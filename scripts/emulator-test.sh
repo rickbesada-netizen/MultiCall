@@ -8,11 +8,15 @@ APK=$(adb shell pm path com.multicall.audio | tr -d '\r' | sed 's/package://')
 echo "Android API $(adb shell getprop ro.build.version.sdk) APK $APK"
 
 player_uid() { adb shell pm list packages -U $PLAYER | tr -d '\r' | sed 's/.*uid://'; }
+in_state() { adb shell dumpsys telephony.registry | grep -q "mCallState=$1"; }
+wait_state() { for _ in $(seq 15); do in_state "$1" && return 0; sleep 1; done; return 1; }
+wait_idle() { for _ in $(seq 20); do in_state 1 || in_state 2 || return 0; sleep 1; done; echo "call never ended"; }
 run_call() { # $1 = label
   adb shell am force-stop $PLAYER; adb logcat -c
   adb shell am start -n $PLAYER/.Main >/dev/null; sleep 5
-  adb emu gsm call 5551234; sleep 5
-  adb shell input keyevent KEYCODE_CALL; sleep 6
+  adb emu gsm call 5551234; wait_state 1; sleep 3
+  for _ in 1 2 3 4; do adb shell input keyevent KEYCODE_CALL; wait_state 2 && break; done
+  sleep 5
   echo "[$1] call state: $(adb shell dumpsys telephony.registry | grep -m1 mCallState | tr -d '\r')"
   INCALL=$(adb shell dumpsys telephony.registry | grep -c 'mCallState=2')
   adb shell dumpsys audio > dump-$1.txt
@@ -20,7 +24,8 @@ run_call() { # $1 = label
   LINE=$(grep "AudioPlaybackConfiguration.*u/pid:$(player_uid)/" dump-$1.txt | grep -m1 state:); echo "[$1] $LINE"
   grep -E "call: muting|mMode|mode \(|External focus|MODE_IN" dump-$1.txt | tail -8
   LOSSES=$(echo "$LOG" | grep -c "FOCUS -"); PLAYING=$(echo "$LINE" | grep -c state:started)
-  adb emu gsm cancel 5551234; sleep 4
+  adb emu gsm cancel 5551234; wait_idle; sleep 4
+  echo "[$1] focus events:"; grep -E "AudioFocus\(\) from|xternal focus|source:.*pack:" dump-$1.txt | cut -c1-220 | tail -14 | sed "s/^/[$1] FE /"
 }
 fail=0
 run_call baseline
