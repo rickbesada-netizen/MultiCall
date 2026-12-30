@@ -66,7 +66,7 @@ public final class CallMixer {
 
             int result = (int) AudioManager.class.getMethod("registerAudioPolicy", AudioPolicy.class)
                     .invoke(audio, policy);
-            if (result != AudioManager.SUCCESS) throw new IllegalStateException("Android refused the audio policy (" + result + ")");
+            if (result != 0) throw new IllegalStateException("Android refused the audio policy (" + result + ")");
             log("READY");
             Looper.loop();
         } catch (Throwable t) {
