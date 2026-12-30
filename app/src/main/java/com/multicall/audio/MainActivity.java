@@ -55,11 +55,13 @@ public class MainActivity extends Activity {
     static final String OP_MUTE = "PLAY_AUDIO";
     static final String OP_FOCUS = "TAKE_AUDIO_FOCUS";
     static final int SHIZUKU_REQUEST = 1;
+    /** The part of Android that takes audio focus for phone calls. */
+    static final String TELECOM = "com.android.server.telecom";
 
     AudioManager audio;
     SharedPreferences prefs;
     LinearLayout root, panel;
-    TextView status, selection, shizukuState;
+    TextView status, selection, shizukuState, callState;
     final Set<String> selected = new LinkedHashSet<>();
 
     // ---------- Shizuku wiring ----------
@@ -96,6 +98,7 @@ public class MainActivity extends Activity {
         } catch (Throwable t) {
             s = "Shizuku: error " + t.getMessage();
         }
+        if (ok) refreshCallMode();
         shizukuState.setText(s);
         shizukuState.setTextColor(c(ok ? "#72F2CE" : "#FFB86B"));
     }
@@ -252,10 +255,92 @@ public class MainActivity extends Activity {
         runJob(on ? "Stop meeting apps ducking music" : "Undo meeting app fix", () -> {
             String r = applyToApps(apps, OP_FOCUS, on ? "ignore" : "default", false);
             if (on) r += "\n\nTip: apply this BEFORE joining the call (or rejoin). If media is still quieter "
-                    + "during a live call, that's Android's call-mode volume, not ducking: enable Multi Sound / "
-                    + "Separate app sound in Sound Assistant and raise Media volume below.";
+                    + "during a live call, that's Android's call-mode volume, not ducking: turn on "
+                    + "Call Mode and raise Call volume.";
             return r;
         });
+    }
+
+    // ---------- Call Mode ----------
+
+    /** Android 13+ lets the shell act as audio focus policy. Older versions use the app op instead. */
+    static boolean canMix() { return android.os.Build.VERSION.SDK_INT >= 33; }
+
+    // The [m] stops pgrep/pkill matching the command that is running them.
+    static boolean mixerRunning() throws Exception {
+        return !runShell("sh", "-c", "pgrep -f 'multicall_[m]ixer'")[1].trim().isEmpty();
+    }
+
+    static void stopMixer() throws Exception {
+        runShell("sh", "-c", "pkill -f 'multicall_[m]ixer'");
+    }
+
+    boolean callModeOn() throws Exception {
+        return canMix() ? mixerRunning() : prefs.getBoolean("callModeLegacy", false);
+    }
+
+    void refreshCallMode() {
+        new Thread(() -> {
+            boolean on = false;
+            try { on = callModeOn(); } catch (Throwable ignored) { }
+            final boolean f = on;
+            runOnUiThread(() -> {
+                if (callState == null) return;
+                callState.setText(f ? "Call Mode: ON" : "Call Mode: OFF");
+                callState.setTextColor(c(f ? "#72F2CE" : "#FFB86B"));
+            });
+        }).start();
+    }
+
+    String startCallMode() throws Exception {
+        if (!canMix()) {
+            List<String> apps = new ArrayList<>();
+            for (String p : MEETING_APPS) if (installed(p)) apps.add(p);
+            // Package level only: Telecom shares its uid with the rest of the Android system.
+            String[] t = runShell("cmd", "appops", "set", TELECOM, OP_FOCUS, "ignore");
+            for (String p : apps) { setOp(p, OP_FOCUS, "ignore"); rememberTouched(p); }
+            prefs.edit().putBoolean("callModeLegacy", true).apply();
+            return (t[0].equals("0") ? "Call Mode is ON." : "Phone calls couldn't be changed: " + t[1])
+                    + "\n\nYour phone is on Android 12 or older, so this uses the basic method.";
+        }
+        stopMixer();
+        Thread.sleep(300);
+        runShell("sh", "-c", CallMixer.startCommand(getPackageCodePath()));
+        String log = "";
+        for (int i = 0; i < 40; i++) {
+            Thread.sleep(250);
+            log = runShell("cat", CallMixer.LOG)[1];
+            if (log.contains("READY")) {
+                return "Call Mode is ON.\n\nPlay your music, then take or make the call. It should keep playing.\n\n"
+                        + "If it's too quiet, raise Call volume as well: Android limits media to about call volume during a call."
+                        + "\n\nTurn it on again after restarting your phone.";
+            }
+            if (log.contains("FAILED")) break;
+        }
+        stopMixer();
+        return "Call Mode couldn't start on this phone.\n\nSend this to whoever maintains MultiCall:\n" + log;
+    }
+
+    String stopCallMode() throws Exception {
+        stopMixer();
+        if (prefs.getBoolean("callModeLegacy", false)) {
+            runShell("cmd", "appops", "set", TELECOM, OP_FOCUS, "default");
+            for (String p : MEETING_APPS) if (installed(p)) setOp(p, OP_FOCUS, "default");
+            prefs.edit().putBoolean("callModeLegacy", false).apply();
+        }
+        return "Call Mode is OFF. Calls pause your music again, as normal.";
+    }
+
+    void callMode(boolean on) {
+        runJob(on ? "Turn on Call Mode" : "Turn off Call Mode", () -> {
+            try { return on ? startCallMode() : stopCallMode(); }
+            finally { refreshCallMode(); }
+        });
+    }
+
+    void playPause() {
+        audio.dispatchMediaKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
+        audio.dispatchMediaKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE));
     }
 
     List<String> selectedList() { return new ArrayList<>(selected); }
@@ -284,7 +369,7 @@ public class MainActivity extends Activity {
         TextView hero = text("Your audio.\nYour rules.", 36, "#F1F6FF");
         hero.setTypeface(Typeface.DEFAULT_BOLD);
         root.addView(hero);
-        root.addView(text("Galaxy edition • Meeting & media control", 14, "#AABBD3"));
+        root.addView(text("Music through calls and meetings", 14, "#AABBD3"));
 
         section("Connection", "Shizuku gives MultiCall the shell access it needs.");
         shizukuState = text("Shizuku: checking…", 14, "#FFB86B");
@@ -292,6 +377,15 @@ public class MainActivity extends Activity {
         status = text("Ready", 13, "#AABBD3");
         panel.addView(status);
         button("Connect Shizuku", this::connectShizuku);
+
+        section("Call Mode", "Keeps music and video playing during phone calls, Teams, Zoom, Meet and WhatsApp calls. Turn it on before the call.");
+        callState = text("Call Mode: OFF", 18, "#FFB86B");
+        panel.addView(callState);
+        button("Turn on Call Mode", () -> callMode(true));
+        button("Turn off Call Mode", () -> callMode(false));
+        button("Play / pause my music", this::playPause);
+        volume("Media volume", AudioManager.STREAM_MUSIC);
+        volume("Call volume", AudioManager.STREAM_VOICE_CALL);
 
         section("01  Quick fixes", "One tap. Each one can be undone.");
         button("Mute Duolingo", () -> muteDuolingo(true));
@@ -318,16 +412,18 @@ public class MainActivity extends Activity {
             return sb.length() == 0 ? "Select at least one app first." : sb.toString().trim();
         }));
 
-        section("03  Meeting mode", "Volume and Samsung Multi Sound.");
-        volume("Media volume", AudioManager.STREAM_MUSIC);
-        volume("Call volume", AudioManager.STREAM_VOICE_CALL);
+        section("03  Shortcuts", "Sound Assistant is Samsung only and optional.");
         button("Open Sound Assistant (Multi Sound)", () -> launch("com.samsung.android.soundassistant"));
         button("Open Teams", () -> launch("com.microsoft.teams"));
         button("Open Zoom", () -> launch("us.zoom.videomeetings"));
 
         section("04  Reset & diagnostics", "Undo everything MultiCall has changed.");
         button("Reset every app MultiCall touched", () -> runJob("Reset all",
-                () -> restoreApps(new ArrayList<>(prefs.getStringSet("touched", new HashSet<>())))));
+                () -> {
+                    String off = stopCallMode();
+                    refreshCallMode();
+                    return off + "\n\n" + restoreApps(new ArrayList<>(prefs.getStringSet("touched", new HashSet<>())));
+                }));
         button("Check audio mode", () -> {
             int mode = audio.getMode();
             String name = mode == AudioManager.MODE_IN_COMMUNICATION ? "in a VoIP call (Teams/Zoom)"

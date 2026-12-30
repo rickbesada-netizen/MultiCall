@@ -2,3 +2,6 @@ pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal()
 dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
 rootProject.name = 'MultiCall'
 include ':app'
+include ':hidden'
+// Fake music app, only used by the emulator test. Never part of the released APK.
+if (System.getenv('MULTICALL_TEST') == '1') include ':testplayer'
