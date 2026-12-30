@@ -1,6 +1,12 @@
 # MultiCall
 
-Experimental Samsung Android audio utility. Needs the Shizuku app running and MultiCall allowed in it.
+Keeps music playing through phone calls and meetings on Android. Needs the Shizuku app running and MultiCall allowed in it.
+
+## Call Mode
+
+Turn it on before a call (not during one) and calls no longer pause or mute music. It works by acting as Android's audio focus policy from a small shell process, so it isn't tied to Samsung. Needs Android 13+; Android 12 and older use a basic, untested fallback. Turn it on again after a restart.
+
+`scripts/emulator-test.sh` checks it with a real incoming call on Android 13 to 16.
 
 ## What each control does
 
@@ -10,7 +16,7 @@ Experimental Samsung Android audio utility. Needs the Shizuku app running and Mu
 
 Quick fixes: Mute Duolingo, and stop Teams / Zoom / Meet ducking music (apply before joining the call).
 
-During a live call Android may still lower media because of call mode. That isn't focus ducking: use Samsung Sound Assistant's Multi Sound / Separate app sound for that.
+Android limits media to roughly call volume during a call, so raise Call volume if music is too quiet.
 
 ## Download
 
