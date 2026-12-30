@@ -28,9 +28,13 @@ public class Player extends Service {
         track.setLoopPoints(0, pcm.length, -1);
 
         AudioFocusRequest req = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(attrs)
-                .setOnAudioFocusChangeListener(c -> {
-                    Log.i("TESTPLAYER", "FOCUS " + c);
-                    if (c < 0) track.pause(); else track.play();
+                .setOnAudioFocusChangeListener(new AudioManager.OnAudioFocusChangeListener() {
+                    @Override public void onAudioFocusChange(int c) {
+                        Log.i("TESTPLAYER", "FOCUS " + c);
+                        if (c < 0) track.pause(); else track.play();
+                    }
+                    // Android identifies focus clients by this text; keep it unique per launch.
+                    @Override public String toString() { return "player-" + android.os.Process.myPid(); }
                 }).build();
         int r = getSystemService(AudioManager.class).requestAudioFocus(req);
         Log.i("TESTPLAYER", "REQUEST " + r);

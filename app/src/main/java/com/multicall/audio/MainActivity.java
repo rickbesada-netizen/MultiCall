@@ -307,13 +307,16 @@ public class MainActivity extends Activity {
         Thread.sleep(300);
         runShell("sh", "-c", CallMixer.startCommand(getPackageCodePath()));
         String log = "";
-        for (int i = 0; i < 40; i++) {
+        for (int i = 0; i < 60; i++) {
             Thread.sleep(250);
             log = runShell("cat", CallMixer.LOG)[1];
             if (log.contains("READY")) {
                 return "Call Mode is ON.\n\nPlay your music, then take or make the call. It should keep playing.\n\n"
                         + "If it's too quiet, raise Call volume as well: Android limits media to about call volume during a call."
                         + "\n\nTurn it on again after restarting your phone.";
+            }
+            if (log.contains(CallMixer.IN_CALL)) {
+                return "You're on a phone call. Hang up first, then turn on Call Mode before your next call.";
             }
             if (log.contains("FAILED")) break;
         }

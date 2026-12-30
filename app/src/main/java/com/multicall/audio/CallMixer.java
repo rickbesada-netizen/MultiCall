@@ -9,6 +9,8 @@ import android.media.AudioManager;
 import android.media.audiopolicy.AudioPolicy;
 import android.os.Looper;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -30,6 +32,7 @@ public final class CallMixer {
 
     static final String PROCESS = "multicall_mixer";
     static final String LOG = "/data/local/tmp/multicall_mixer.log";
+    static final String IN_CALL = "CALL ACTIVE";
     static final String SHELL_PACKAGE = "com.android.shell";
     static final int SHELL_UID = 2000;
 
@@ -64,6 +67,13 @@ public final class CallMixer {
             builder.setIsAudioFocusPolicy(true);
             policy = builder.build();
 
+            // Taking over while a call holds focus would leave that call's lock behind and block music later.
+            // Android releases it a few seconds after hanging up, so allow for that.
+            for (int i = 0; callHoldsFocus(); i++) {
+                if (i >= 10) { log(IN_CALL); System.exit(2); }
+                Thread.sleep(500);
+            }
+
             int result = (int) AudioManager.class.getMethod("registerAudioPolicy", AudioPolicy.class)
                     .invoke(audio, policy);
             if (result != 0) throw new IllegalStateException("Android refused the audio policy (" + result + ")");
@@ -75,6 +85,20 @@ public final class CallMixer {
             t.printStackTrace();
             System.exit(1);
         }
+    }
+
+    static boolean callHoldsFocus() throws Exception {
+        Process p = new ProcessBuilder("dumpsys", "audio").redirectErrorStream(true).start();
+        boolean found = false;
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                // Live focus entries only ("source:"), not the event history further down.
+                if (line.contains("source:") && line.contains("AudioFocus_For_Phone_Ring_And_Calls")) found = true;
+            }
+        }
+        p.waitFor();
+        return found;
     }
 
     static final class Listener extends AudioPolicy.AudioPolicyFocusListener {
